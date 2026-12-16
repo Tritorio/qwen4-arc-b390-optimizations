@@ -1,5 +1,11 @@
 # Build and run
 
+## Download instead of building
+
+The [release zip](https://github.com/Tritorio/qwen4-arc-b390-optimizations/releases/latest) holds llama.cpp `b13171` with patches 1-7: the 10 files built for this project laid over the official `b13171` Windows Vulkan release, the draft-head token list `mtp-head-subset-ids.txt`, and the licence files.
+
+SHA-256: `51ed1b6ce3ecbbfbc9df0c2be6bace1c8351c08f093c8a204f3c9183e9f424fc`
+
 ## Build
 
 Requirements: Visual Studio Build Tools (with CMake and Ninja) and the Vulkan SDK (1.4.363.1 used here).
@@ -38,7 +44,7 @@ Check the log for `MTP drafts use 65536 of 248320 output rows`.
 
 ### The draft-head token list
 
-`LLAMA_MTP_HEAD_SUBSET` points to a text file of token ids, most useful first. The list used here is **not included**. It was made by tokenizing a code file and a documentation file, ordering ids by frequency, and filling the rest with the lowest unused ids. It only fits Qwen4's tokenizer (vocabulary 248,320). Leave both variables unset to draft with the full head.
+`LLAMA_MTP_HEAD_SUBSET` points to a text file of token ids, most useful first. The list used here is included in the release zip, not in the repository. It was made by tokenizing a code file and a documentation file, ordering ids by frequency, and filling the rest with the lowest unused ids. It only fits Qwen4's tokenizer (vocabulary 248,320). Leave both variables unset to draft with the full head.
 
 A list that misses the needed tokens does not change the output, since the main model verifies every draft. It only lowers the acceptance rate.
 
