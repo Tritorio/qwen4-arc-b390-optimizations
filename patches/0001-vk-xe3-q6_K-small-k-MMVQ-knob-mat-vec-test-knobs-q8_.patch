@@ -1,0 +1,142 @@
+From c2657c5dd609c1feaca7404cf1b38c7efadafa8c Mon Sep 17 00:00:00 2001
+From: DR <noreply@local>
+Date: Sun, 13 Dec 2026 03:57:42 +0100
+Subject: [PATCH 1/7] vk-xe3: q6_K small-k MMVQ knob, mat-vec test knobs, q8_0
+ KV prompt batches via xe_fa on the f16 scratch, FA path debug, Qwen4-shaped
+ FA tests
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 48 ++++++++++++++++++++++++----
+ tests/test-backend-ops.cpp           | 12 +++++++
+ 2 files changed, 54 insertions(+), 6 deletions(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index c96af26..d5969b7 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -3613,6 +3613,9 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         rm_stdq = 2;
+         rm_stdq_int = 2;
+     }
++    // xe3-tune: test knobs (rows per workgroup for the dequant mat-vec shaders)
++    if (const char * e = getenv("GGML_VK_RM_STDQ")) { rm_stdq = std::max(1, atoi(e)); }
++    if (const char * e = getenv("GGML_VK_RM_KQ"))   { rm_kq   = std::max(1, atoi(e)); }
+     const bool is_rdna3_or_4 = device->vendor_id == VK_VENDOR_ID_AMD && (device->architecture == AMD_RDNA3 || device->architecture == AMD_RDNA4);
+     // RDNA3/4 and NVIDIA except pre-Turing: use 4 rows for MUL_MAT_ID MMVQ.
+     auto const &rm_id = [&](uint32_t rows) {
+@@ -6793,6 +6796,8 @@ static vk_pipeline ggml_vk_get_dequantize_mul_mat_vec(ggml_backend_vk_context *
+         }
+     }
+ 
++    // xe3-tune: test knob, force the workgroup variant (0 = subgroup, 1 = large)
++    if (const char * xe3_wg = getenv("GGML_VK_DMMV_WG")) { if (b_type != GGML_TYPE_Q8_1) { dmmv_wg = atoi(xe3_wg) ? DMMV_WG_SIZE_LARGE : DMMV_WG_SIZE_SUBGROUP; } }
+     if (b_type == GGML_TYPE_Q8_1) {
+         if (ctx->device->vendor_id == VK_VENDOR_ID_INTEL) {
+             dmmv_wg = DMMV_WG_SIZE_SUBGROUP;
+@@ -6882,6 +6887,8 @@ static vk_pipeline ggml_vk_get_dequantize_mul_mat_vec_id(ggml_backend_vk_context
+         }
+     }
+ 
++    // xe3-tune: test knob, force the workgroup variant (0 = subgroup, 1 = large)
++    if (const char * xe3_wg = getenv("GGML_VK_DMMV_WG")) { if (b_type != GGML_TYPE_Q8_1) { dmmv_wg = atoi(xe3_wg) ? DMMV_WG_SIZE_LARGE : DMMV_WG_SIZE_SUBGROUP; } }
+     if (b_type == GGML_TYPE_Q8_1) {
+         if (ctx->device->vendor_id == VK_VENDOR_ID_INTEL) {
+             dmmv_wg = DMMV_WG_SIZE_SUBGROUP;
+@@ -8015,6 +8022,11 @@ static bool ggml_vk_should_use_mmvq(const vk_device& device, uint32_t m, uint32_
+         }
+     case VK_VENDOR_ID_INTEL:
+         if (device->architecture == vk_device_architecture::INTEL_XE2) {
++            // xe3-tune: test knob, skip MMVQ for q6_K when k is small (quantization overhead, 1 block per row)
++            static const int xe3_q6_min_k = getenv("GGML_VK_Q6_MMVQ_MIN_K") ? atoi(getenv("GGML_VK_Q6_MMVQ_MIN_K")) : 0;
++            if (src0_type == GGML_TYPE_Q6_K && (int) k < xe3_q6_min_k) {
++                return false;
++            }
+             if (src0_type == GGML_TYPE_Q2_0 || src0_type == GGML_TYPE_Q2_K || src0_type == GGML_TYPE_Q3_K || src0_type == GGML_TYPE_Q6_K) {
+                 return true;
+             }
+@@ -9679,8 +9691,13 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+     const uint32_t pv_ratio = uint32_t(neq2 / nev2);
+     const bool xe_fa_decode = neq1 <= 8 && pv_ratio <= 64;
+     auto xe_fa_kv_type_ok = [](ggml_type t) { return t == GGML_TYPE_F16 || t == GGML_TYPE_Q8_0 || t == GGML_TYPE_Q4_0; };
++    // xe3-tune: q8_0 K/V prompt batches may use the xe_fa prefill kernel on the f16 scratch copy that
++    // use_dequant_kv makes anyway (checked again below: dropped if the scratch copy is not used).
++    static const bool xe3_q8_xefa = getenv("GGML_VK_XE3_Q8_XEFA") == nullptr || atoi(getenv("GGML_VK_XE3_Q8_XEFA")) != 0;
++    const bool xe_fa_q8_prefill = xe3_q8_xefa && !xe_fa_decode && neq1 >= 64 && vk_dev->architecture == INTEL_XE2 &&
++                                  k->type == GGML_TYPE_Q8_0 && v->type == GGML_TYPE_Q8_0;
+     const bool xe_fa_kv_ok = xe_fa_kv_type_ok(k->type) && xe_fa_kv_type_ok(v->type) &&
+-                             ((k->type == GGML_TYPE_F16 && v->type == GGML_TYPE_F16) ||
++                             ((k->type == GGML_TYPE_F16 && v->type == GGML_TYPE_F16) || xe_fa_q8_prefill ||
+                               (xe_fa_decode && !kv_rows && vk_dev->architecture == INTEL_XE2));
+     auto tensor_aligned_for_xe_fa = [&](const ggml_tensor * t) {
+         if (t->type == GGML_TYPE_F16) {
+@@ -9922,7 +9939,22 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+ 
+     vk_pipeline pipeline = nullptr;
+ 
+-    bool xe_fa_opt = xe_fa_candidate && !use_sparse && (!kv_rows || compact_kv || !xe_fa_rows_prefill);
++    bool xe_fa_opt = xe_fa_candidate && !use_sparse && (!kv_rows || compact_kv || !xe_fa_rows_prefill) &&
++                     (!xe_fa_q8_prefill || (use_dequant_kv && !kv_raw_strided));
++    // xe3-tune: debug print of the FA path choice (GGML_VK_XE3_FA_DEBUG=N prints the first N calls)
++    {
++        static int xe3_dbg_left = getenv("GGML_VK_XE3_FA_DEBUG") ? atoi(getenv("GGML_VK_XE3_FA_DEBUG")) : 0;
++        if (xe3_dbg_left > 0) {
++            xe3_dbg_left--;
++            fprintf(stderr, "xe3-fa: k=%s v=%s neq1=%u KV=%u kv_rows=%d sparse=%d cand=%d q8pre=%d dequant=%d compact=%d raw_strided=%d xe_fa_opt=%d\n",
++                    ggml_type_name(k->type), ggml_type_name(v->type), (uint32_t)neq1, KV, kv_rows != nullptr, (int)use_sparse,
++                    (int)xe_fa_candidate, (int)xe_fa_q8_prefill, (int)use_dequant_kv, (int)compact_kv, (int)kv_raw_strided, (int)xe_fa_opt);
++            fprintf(stderr, "xe3-fa:   dense_k=%d dense_v=%d pack_k=%d pack_v=%d k_sz=%llu range=%u maxbuf=%llu k_nb=[%zu,%zu,%zu,%zu] k_ne=[%lld,%lld,%lld,%lld]\n",
++                    (int)is_dense_kv_cache(k), (int)is_dense_kv_cache(v), (int)pack_fits(pack_k, k_nel), (int)pack_fits(pack_v, v_nel),
++                    (unsigned long long)k_sz, ctx->device->properties.limits.maxStorageBufferRange, (unsigned long long)ctx->device->max_buffer_size,
++                    k->nb[0], k->nb[1], k->nb[2], k->nb[3], (long long)k->ne[0], (long long)k->ne[1], (long long)k->ne[2], (long long)k->ne[3]);
++        }
++    }
+     bool xe_fa_use_2phases = false;
+     std::pair<vk_pipeline, vk_pipeline> xe_fa_pipeline_dual_phases = { nullptr , nullptr };
+     vk_pipeline xe_fa_pipeline = nullptr;
+@@ -10253,11 +10285,15 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+ 
+     if (xe_fa_opt) {
+         uint32_t head_stride_q = uint32_t(nbq2 / ggml_type_size(q->type));
+-        uint32_t head_stride_k = uint32_t((compact_kv ? nbk2_eff : nbk2) / ggml_type_size(k->type));
+-        uint32_t head_stride_v = uint32_t((compact_kv ? nbv2_eff : nbv2) / ggml_type_size(v->type));
++        // xe3-tune: with a dequantized f16 scratch (q8_0 cache), strides are in f16 elements of the scratch
++        const bool xe_scratch = compact_kv || (xe_fa_q8_prefill && use_dequant_kv);
++        const size_t kts = (xe_fa_q8_prefill && use_dequant_kv) ? sizeof(ggml_fp16_t) : ggml_type_size(k->type);
++        const size_t vts = (xe_fa_q8_prefill && use_dequant_kv) ? sizeof(ggml_fp16_t) : ggml_type_size(v->type);
++        uint32_t head_stride_k = uint32_t((xe_scratch ? nbk2_eff : nbk2) / kts);
++        uint32_t head_stride_v = uint32_t((xe_scratch ? nbv2_eff : nbv2) / vts);
+         uint32_t batch_stride_q = uint32_t(nbq3 / ggml_type_size(q->type));
+-        uint32_t batch_stride_k = uint32_t((compact_kv ? nbk3_eff : nbk3) / ggml_type_size(k->type));
+-        uint32_t batch_stride_v = uint32_t((compact_kv ? nbv3_eff : nbv3) / ggml_type_size(v->type));
++        uint32_t batch_stride_k = uint32_t((xe_scratch ? nbk3_eff : nbk3) / kts);
++        uint32_t batch_stride_v = uint32_t((xe_scratch ? nbv3_eff : nbv3) / vts);
+         uint32_t batch_stride_o = uint32_t(nb3 / ggml_type_size(dst->type));
+ 
+         vk_xe_fa_push_constants pc_xe_fa = { (uint32_t)neq1, (uint32_t)neq2, (uint32_t)neq3,
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index c3a09a8..8fdf64b 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -16025,6 +16025,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+         }
+     }
+ 
++    // xe3-tune: Qwen4-like prompt batches with a q8_0 cache (head 256, 2 KV heads, GQA 8, long KV)
++    for (int nb : { 64, 512, }) {
++        for (ggml_type type_KV : { GGML_TYPE_F16, GGML_TYPE_Q8_0, }) {
++            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 4096, nb, true, false, 0, 0, GGML_PREC_F32, type_KV, type_KV));
++            // cell-major K/V like the real KV cache (the layout the f16 scratch conversion requires)
++            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 4096, nb, true, false, 0, 0, GGML_PREC_F32, type_KV, type_KV, {0, 2, 1, 3}));
++            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 4096, nb, true, false, 0, 0, GGML_PREC_F32, type_KV, type_KV, {0, 2, 1, 3}, false));
++            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 4096, nb, true, true, 0, 0, GGML_PREC_F32, type_KV, type_KV, {0, 2, 1, 3}));
++            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 4096, nb, true, true, 0, 0, GGML_PREC_F32, type_KV, type_KV, {0, 2, 1, 3}, false));
++        }
++    }
++
+     // KV-head counts that do not divide the device count
+     for (int hs : { 128, 256, 512, }) {
+         for (int nh : { 1, 2, 6, }) {
+-- 
+2.56.0.windows.4
+

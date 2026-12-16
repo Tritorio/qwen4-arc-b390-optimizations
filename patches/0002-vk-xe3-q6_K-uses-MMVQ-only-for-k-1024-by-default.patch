@@ -1,0 +1,26 @@
+From 9ec422232224b8630a157838fe31a3d9c02902e4 Mon Sep 17 00:00:00 2001
+From: DR <noreply@local>
+Date: Sun, 13 Dec 2026 03:58:06 +0100
+Subject: [PATCH 2/7] vk-xe3: q6_K uses MMVQ only for k >= 1024 by default
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-vulkan/ggml-vulkan.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index d5969b7..8913f85 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -8023,7 +8023,7 @@ static bool ggml_vk_should_use_mmvq(const vk_device& device, uint32_t m, uint32_
+     case VK_VENDOR_ID_INTEL:
+         if (device->architecture == vk_device_architecture::INTEL_XE2) {
+             // xe3-tune: test knob, skip MMVQ for q6_K when k is small (quantization overhead, 1 block per row)
+-            static const int xe3_q6_min_k = getenv("GGML_VK_Q6_MMVQ_MIN_K") ? atoi(getenv("GGML_VK_Q6_MMVQ_MIN_K")) : 0;
++            static const int xe3_q6_min_k = getenv("GGML_VK_Q6_MMVQ_MIN_K") ? atoi(getenv("GGML_VK_Q6_MMVQ_MIN_K")) : 1024;
+             if (src0_type == GGML_TYPE_Q6_K && (int) k < xe3_q6_min_k) {
+                 return false;
+             }
+-- 
+2.56.0.windows.4
+

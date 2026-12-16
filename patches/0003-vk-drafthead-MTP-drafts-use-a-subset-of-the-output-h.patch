@@ -1,0 +1,161 @@
+From 340c93e5fc59cd03a78928d9e4914b0e9ba33454 Mon Sep 17 00:00:00 2001
+From: DR <noreply@local>
+Date: Mon, 14 Dec 2026 12:57:09 +0100
+Subject: [PATCH 3/7] vk-drafthead: MTP drafts use a subset of the output head
+ (LLAMA_MTP_HEAD_SUBSET / _N), rows copied at load, logits scattered back to
+ the full vocabulary
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/llama-model.cpp     | 79 +++++++++++++++++++++++++++++++++++++++++
+ src/llama-model.h       |  6 ++++
+ src/models/qwen4exp.cpp | 15 +++++++-
+ 3 files changed, 99 insertions(+), 1 deletion(-)
+
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 992d060..4d3b01f 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2187,10 +2187,89 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     }
+ 
+     load_tensors_hadamard();
++    load_tensors_mtp_head_subset();
+ 
+     return true;
+ }
+ 
++// vk-drafthead: build a subset of the output head for MTP drafts from a token id list.
++// LLAMA_MTP_HEAD_SUBSET=<file>: whitespace-separated token ids. Whole rows of the output tensor are copied
++// (same type, no requantizing); the full model still verifies every drafted token, so the output is unchanged.
++void llama_model_base::load_tensors_mtp_head_subset() {
++    const char * path = getenv("LLAMA_MTP_HEAD_SUBSET");
++    if (path == nullptr || *path == 0 || output == nullptr || output->buffer == nullptr) {
++        return;
++    }
++    const int64_t n_vocab = output->ne[1];
++    std::vector<int64_t> ids;
++    {
++        FILE * f = fopen(path, "r");
++        if (!f) {
++            LLAMA_LOG_WARN("%s: cannot open %s, MTP drafts use the full head\n", __func__, path);
++            return;
++        }
++        std::vector<char> seen(n_vocab, 0);
++        long long v;
++        while (fscanf(f, "%lld", &v) == 1) {
++            if (v >= 0 && v < n_vocab && !seen[v]) { seen[v] = 1; ids.push_back(v); }
++        }
++        fclose(f);
++        if (const char * lim = getenv("LLAMA_MTP_HEAD_SUBSET_N")) {
++            const size_t n = (size_t) std::max(1, atoi(lim));
++            if (ids.size() > n) { ids.resize(n); }
++        }
++    }
++    if (ids.empty()) {
++        return;
++    }
++    const int64_t n_sub = (int64_t) ids.size();
++    ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(output->buffer);
++
++    ggml_init_params params = { 2*ggml_tensor_overhead(), NULL, true };
++    ggml_context_ptr ctx { ggml_init(params) };
++    ggml_tensor * sub = ggml_new_tensor_2d(ctx.get(), output->type, output->ne[0], n_sub);
++    ggml_set_name(sub, "mtp_head_sub.weight");
++    ggml_tensor * idt = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_I64, n_sub);
++    ggml_set_name(idt, "mtp_head_ids");
++    ggml_backend_buffer_ptr buffer { ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), buft) };
++    if (!buffer) {
++        LLAMA_LOG_WARN("%s: unable to allocate the MTP head subset, MTP drafts use the full head\n", __func__);
++        return;
++    }
++    ggml_backend_buffer_set_usage(buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++
++    // copy the selected rows, reading the output tensor in chunks
++    const size_t row = output->nb[1];
++    std::vector<int64_t> order(n_sub);
++    for (int64_t i = 0; i < n_sub; ++i) { order[i] = i; }
++    std::sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return ids[a] < ids[b]; });
++    const int64_t chunk_rows = 8192;
++    std::vector<uint8_t> chunk(row * chunk_rows);
++    std::vector<uint8_t> dst(row * n_sub);
++    int64_t cur_chunk = -1;
++    for (int64_t k = 0; k < n_sub; ++k) {
++        const int64_t i = order[k];
++        const int64_t c = ids[i] / chunk_rows;
++        if (c != cur_chunk) {
++            const int64_t r0 = c * chunk_rows;
++            const int64_t nr = std::min(chunk_rows, n_vocab - r0);
++            ggml_backend_tensor_get(output, chunk.data(), r0 * row, nr * row);
++            cur_chunk = c;
++        }
++        memcpy(dst.data() + i * row, chunk.data() + (ids[i] - c * chunk_rows) * row, row);
++    }
++    ggml_backend_tensor_set(sub, dst.data(), 0, dst.size());
++    ggml_backend_tensor_set(idt, ids.data(), 0, ids.size() * sizeof(int64_t));
++
++    std::vector<ggml_backend_buffer_ptr> buffers;
++    buffers.emplace_back(std::move(buffer));
++    pimpl->ctxs_bufs.emplace_back(std::move(ctx), std::move(buffers));
++    mtp_head_sub = sub;
++    mtp_head_ids = idt;
++    LLAMA_LOG_WARN("%s: MTP drafts use %lld of %lld output rows (%.1f MiB instead of %.1f MiB)\n", __func__,
++            (long long) n_sub, (long long) n_vocab, ggml_nbytes(sub) / 1048576.0, ggml_nbytes(output) / 1048576.0);
++}
++
+ // read and check the prism.hadamard metadata, and record the folded weights (load_tensors_hadamard makes the tensors)
+ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
+     uint32_t hadamard_version = 0;
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 56f432f..3696889 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -927,6 +927,11 @@ struct llama_model {
+     struct ggml_tensor * fc   = nullptr;
+     struct ggml_tensor * d2t = nullptr;  // draft to target vocabulary mapping
+ 
++    // vk-drafthead: MTP drafts use a subset of the output head (rows copied at load, no requantizing),
++    // and scatter the subset logits back into the full vocabulary (LLAMA_MTP_HEAD_SUBSET=<token id file>)
++    struct ggml_tensor * mtp_head_sub = nullptr;
++    struct ggml_tensor * mtp_head_ids = nullptr;
++
+     // dspark
+     struct ggml_tensor * dspark_markov_w1   = nullptr;
+     struct ggml_tensor * dspark_markov_w2   = nullptr;
+@@ -1148,6 +1153,7 @@ struct llama_model_base : public llama_model {
+ 
+     // helper: make the prism.hadamard rotation and sign tensors for the folded weights
+     void load_tensors_hadamard();
++    void load_tensors_mtp_head_subset();
+ 
+     // helper: read the SWA pattern as one flag per layer, or as a period expanded by set_swa_pattern
+     void load_swa_pattern(llama_model_loader & ml, uint32_t n_pattern, bool dense_first = false);
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 29950e3..eb2490d 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -678,7 +678,20 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    if (model.mtp_head_sub && model.mtp_head_ids) {
++        // vk-drafthead: subset head, then scatter into the full vocabulary (other tokens get -inf)
++        cur = build_lora_mm(model.mtp_head_sub, cur);
++        const int64_t n_sub     = cur->ne[0];
++        const int64_t n_outputs = cur->ne[1];
++        const int64_t n_vocab   = model.output->ne[1];
++        ggml_tensor * logits = ggml_fill(ctx0, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, n_vocab, n_outputs), -INFINITY);
++        cur = ggml_set_rows(ctx0, logits,
++                ggml_reshape_3d(ctx0, cur, 1, n_sub, n_outputs),
++                ggml_reshape_3d(ctx0, model.mtp_head_ids, n_sub, 1, 1));
++        cur = ggml_reshape_2d(ctx0, cur, n_vocab, n_outputs);
++    } else {
++        cur = build_lora_mm(model.output, cur);
++    }
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+-- 
+2.56.0.windows.4
+

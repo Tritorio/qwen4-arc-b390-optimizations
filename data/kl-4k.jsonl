@@ -1,0 +1,1 @@
+{"model": "swift", "pass": "prefill", "ub": "512", "chunks": "10", "time": "2026-12-15 17:48", "kv_rows_base": "disabled", "kv_rows_new": "enabled", "ppl_base": "3.150517", "ppl_new": "3.160699", "kld_mean": "0.023600", "kld_999": "1.337966", "kld_max": "3.924909", "same_top": "95.750 ± 0.141 %", "rms_dp": "5.082 ± 0.133 %"}

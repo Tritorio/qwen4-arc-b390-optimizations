@@ -1,0 +1,64 @@
+# Faster Qwen4 35B-A3B on Intel Arc B390 (llama.cpp, Vulkan)
+
+Patches, settings and measurements for running Qwen4 35B-A3B on a Panther Lake laptop iGPU with llama.cpp's Vulkan backend.
+
+This is work on one laptop with a small number of test prompts, not a general benchmark. The patches are not submitted upstream by this project.
+
+![Original setup against the optimized setup](charts/start-vs-optimized.svg)
+
+## Results
+
+64K context, vision off, `-ub 512`. Original setup: official build `b13132`, 2 MTP drafts, `--load-mode mmap`. Optimized: `b13171` with patches 1-7, 3 drafts, `--load-mode none`.
+
+| | Swift Q4_K_S, original | Swift, optimized | UD-Q4_K_M, original | UD-Q4_K_M, optimized |
+|---|---|---|---|---|
+| Model load | 70.0 s | 13.3 s | 73.1 s | 13.9 s |
+| Read a 62K-token document | 244 t/s | 485 t/s | 244 t/s | 481 t/s |
+| Time to first token | 255 s | 128 s | 255 s | 129 s |
+| Prose after the document | 33.5 t/s | 36.5 t/s | 32.0 t/s | 34.5 t/s |
+| Code after the document | 41.3 t/s | 46.8 t/s | 37.4 t/s | 42.2 t/s |
+| Prose, short prompt | 41.0 t/s | 40.8 t/s | 35.9 t/s | 36.7 t/s |
+| Code, short prompt | 46.1 t/s | 56.1 t/s | 42.1 t/s | 53.5 t/s |
+| Peak GPU memory | 22.83 GiB | 23.17 GiB | 23.72 GiB | 24.15 GiB |
+
+Most rows are one run each. The "after the document" rows compare both setups on the same driver and day. The other rows compare runs made on two driver versions, see [Test conditions](BENCHMARKS.md#test-conditions).
+
+**Not all of this is bit-identical.** Two changes alter the numerics. Read [Quality](BENCHMARKS.md#quality) before using them.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [BUILD.md](BUILD.md) | Building, running, checking the log, common errors, memory limits |
+| [PATCHES.md](PATCHES.md) | Each patch and setting, why it is there, switches, what did not help |
+| [BENCHMARKS.md](BENCHMARKS.md) | Test method, all results, quality checks, limits |
+
+```
+patches/   7 patches on top of llama.cpp b13171
+data/      raw results (JSON lines)
+charts/    the two SVG charts
+```
+
+## Hardware and software
+
+| | |
+|---|---|
+| CPU / GPU | Intel Core Ultra X7 358H, Arc B390 iGPU (Xe3, 12 Xe cores, shares system RAM) |
+| RAM | 32 GB LPDDR5X at 9600 MT/s (31.5 GiB usable by Windows) |
+| OS | Windows 11 |
+| GPU driver | 32.0.101.9033 (until 2026-12-15), 32.0.101.9261 (from 2026-12-16) |
+| Display | 2560×1440 (QHD) at 60 Hz, on a 4K-capable monitor |
+| Base | llama.cpp tag `b13171` (commit `88405c1`), Vulkan |
+| Models | Qwen4 35B-A3B fine-tune "Swift" `Q4_K_S`, and Unsloth `UD-Q4_K_M` / `UD-IQ4_XS` |
+
+**Display setting matters.** The iGPU and the screen share the same memory, so a higher resolution or refresh rate uses more memory bandwidth and can lower model speed. The size of that effect was not measured here.
+
+## Quick start
+
+1. Build llama.cpp with the patches ([BUILD.md](BUILD.md#build)).
+2. Run `llama-server` with the flags in [BUILD.md](BUILD.md#run).
+3. Check the log lines listed in [BUILD.md](BUILD.md#check-the-log).
+
+## License
+
+The patches modify [llama.cpp](https://github.com/ggml-org/llama.cpp), which is MIT licensed. See [LICENSE](LICENSE). Patches 4-7 are other people's upstream work and keep their authors.
