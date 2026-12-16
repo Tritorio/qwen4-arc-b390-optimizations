@@ -2,6 +2,8 @@
 
 Patches, settings and measurements for running Qwen4 35B-A3B on a Panther Lake laptop iGPU with llama.cpp's Vulkan backend.
 
+**About this project.** I am not a programmer. I used Claude (Anthropic's AI) to see whether any optimization was possible for this laptop, since the main optimizations are for Mac, NVIDIA and AMD hardware. The patches made for this project were written with Claude, and I have not reviewed the code as a developer would. Treat them as experimental, and corrections from people who know this code are welcome.
+
 This is work on one laptop with a small number of test prompts, not a general benchmark. The patches are not submitted upstream by this project.
 
 ![Original setup against the optimized setup](charts/start-vs-optimized.svg)
