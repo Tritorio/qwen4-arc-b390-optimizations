@@ -46,7 +46,7 @@ charts/    the two SVG charts
 | | |
 |---|---|
 | CPU / GPU | Intel Core Ultra X7 358H, Arc B390 iGPU (Xe3, 12 Xe cores, shares system RAM) |
-| RAM | 32 GB LPDDR5X at 9600 MT/s (31.5 GiB usable by Windows) |
+| RAM | 32 GB LPDDR5X at 9600 MT/s (31.5 GiB usable by Windows, 27.4 GiB shared with the GPU) |
 | OS | Windows 11 |
 | GPU driver | 32.0.101.9033 (until 2026-12-15), 32.0.101.9261 (from 2026-12-16) |
 | Display | 2560×1440 (QHD) at 60 Hz, on a 4K-capable monitor |
