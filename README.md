@@ -76,6 +76,10 @@ Calculated bandwidth for sending the picture to the screen (width × height × 4
 
 These are estimates for one uncompressed 8-bit or 10-bit image. Window composition adds traffic when the screen content changes, and framebuffer compression or panel self-refresh can reduce it. HDR with 16-bit floating point uses twice as much. The effect on model speed was not measured.
 
+## Ready-compiled download
+
+A Windows x64 Vulkan build with all 7 patches is on the [Releases page](https://github.com/Tritorio/qwen4-arc-b390-optimizations/releases/latest), so you do not need to compile anything. Unzip it and follow [Run](BUILD.md#run). It is unofficial, unsigned and tested on this one machine only.
+
 ## Quick start
 
 1. Build llama.cpp with the patches ([BUILD.md](BUILD.md#build)).
