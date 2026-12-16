@@ -6,6 +6,18 @@ Patches, settings and measurements for running Qwen4 35B-A3B on a Panther Lake l
 
 This is work on one laptop with a small number of test prompts, not a general benchmark. The patches are not submitted upstream by this project.
 
+## Update, 2026-12-16: the latest official release
+
+llama.cpp `v1.2.0` (build `b13368`) **already reads long prompts as fast as this patched build**, without any of these patches: 479 against 482 t/s for a 62K-token document. **For reading speed, you no longer need this project.** The gain comes from the K/V row lists ([#34421](https://github.com/ggml-org/llama.cpp/pull/34421), patch 6 here), now part of llama.cpp.
+
+**Writing is still faster with the patched build**, by about 9-12%. In writing speed the new release is close to the old stock build, except on short code (51.7 against 46.1 t/s).
+
+Tested on Swift Q4_K_S only, one run each. Figures and method: [BENCHMARKS.md](BENCHMARKS.md#newer-official-release-b13368-v120-2026-12-16).
+
+![Stock, patched and newer official builds](charts/later-patches.svg)
+
+The rest of this page compares against the older stock build `b13132`.
+
 ![Original setup against the optimized setup](charts/start-vs-optimized.svg)
 
 ## Results

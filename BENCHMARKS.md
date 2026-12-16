@@ -81,6 +81,27 @@ After reading the document, each build wrote 2 prose and 2 code answers of 256 t
 
 Against stock, the current build writes prose 8-9% faster and code about 13% faster. The builds wrote different text, so small differences between them are within what the text alone can change.
 
+## Newer official release: b13368 (v1.2.0), 2026-12-16
+
+Swift Q4_K_S, the current Swift settings, driver 32.0.101.9261, one run each. It includes the changes of patches 4-7, but not patches 1-3, so the draft-head list is not used.
+
+| | Stock b13132 | Patches 1-7 | Official b13368 |
+|---|---|---|---|
+| Read the 62K document | 244 t/s | 482 t/s | 479 t/s |
+| Prose after the document | 33.5 t/s | 36.5 t/s | 33.3 t/s |
+| Code after the document | 41.3 t/s | 46.8 t/s | 41.8 t/s |
+| Prose, short prompt | 41.0 t/s | 43.1-43.9 t/s | 39.3 t/s |
+| Code, short prompt | 46.1 t/s | 55.9-56.8 t/s | 51.7 t/s |
+
+The newer release reads as fast as the patched build. The patched build writes about 9-12% faster. The short-prompt and reading figures of the patched build here were measured again on 9261, on the same day as b13368.
+
+**Patch 1 is no longer needed for reading speed when the K/V row lists are on** (62K read on the patched build, driver 9261):
+
+| | Row lists on | Row lists off (`LLAMA_KV_ROWS_DISABLE=1`) |
+|---|---|---|
+| Patch 1 on | 482 t/s | not measured on 9261 |
+| Patch 1 off (`GGML_VK_XE3_Q8_XEFA=0`) | 488 t/s | 247 t/s |
+
 ## Three-turn chat session (2026-12-15)
 
 A closer test of real use. A 62K-token first prompt, then two follow-ups, through the chat API with thinking on (effort `xhigh` for Swift, `high` for Q4_K_M), MTP on, temperature 0. Raw data: [data/session.jsonl](data/session.jsonl).

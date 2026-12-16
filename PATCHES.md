@@ -2,6 +2,8 @@
 
 Apply the patches in order on llama.cpp `b13171`. Patches 1-3 were written for this project with Claude. Patches 4-7 are upstream pull requests, cherry-picked; see each patch header for authors and details.
 
+**Note, 2026-12-16.** Patch 1 is no longer needed for reading speed when the K/V row lists (patch 6) are on: with `GGML_VK_XE3_Q8_XEFA=0` the 62K read measured 488 t/s, against 482 t/s with patch 1 on. With row lists also off it fell to 247 t/s. Either change alone gives the speed, and the gains do not add up. Since patch 1 changes the output, you may prefer to switch it off (tested on Swift only). The figures for patch 1 below are from before patch 6 was added. Patches 2 and 3 are not in `b13368`; patches 4-7 are.
+
 ## What changed
 
 ### Fork patches
