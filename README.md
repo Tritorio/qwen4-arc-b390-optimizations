@@ -53,6 +53,18 @@ charts/    the two SVG charts
 | Base | llama.cpp tag `b13171` (commit `88405c1`), Vulkan |
 | Models | Qwen4 35B-A3B fine-tune "Swift" `Q4_K_S`, and Unsloth `UD-Q4_K_M` / `UD-IQ4_XS` |
 
+### Memory bandwidth
+
+| | GB/s | Share of theoretical |
+|---|---|---|
+| Theoretical peak (LPDDR5X 9600 MT/s, 128-bit) | 153.6 | 100% |
+| Practical maximum (Intel VTune DRAM probe) | 134-137 | 87-89% |
+| GPU reading large buffers (own Vulkan test) | 113-114 | 74% |
+| Average while generating code (VTune, DRAM total) | 82.8 | 54% |
+| Average while generating prose (VTune, GPU reads) | 75.4 | 49% |
+
+Measured 2026-12-13 and 14 on driver 32.0.101.9033; the two generation figures are with patches 1-3 (62 t/s code, 43.5 t/s prose). The two averages count different things, so they are not directly comparable.
+
 **Display setting matters.** The iGPU and the screen share the same memory, so a higher resolution or refresh rate uses more memory bandwidth and can lower model speed. All tests here ran at QHD and 60 Hz.
 
 Calculated bandwidth for sending the picture to the screen (width × height × 4 bytes per pixel × refresh rate), with its share of the 153.6 GB/s theoretical peak (9600 MT/s on a 128-bit bus):
