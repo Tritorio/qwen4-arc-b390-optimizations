@@ -53,7 +53,16 @@ charts/    the two SVG charts
 | Base | llama.cpp tag `b13171` (commit `88405c1`), Vulkan |
 | Models | Qwen4 35B-A3B fine-tune "Swift" `Q4_K_S`, and Unsloth `UD-Q4_K_M` / `UD-IQ4_XS` |
 
-**Display setting matters.** The iGPU and the screen share the same memory, so a higher resolution or refresh rate uses more memory bandwidth and can lower model speed. The size of that effect was not measured here.
+**Display setting matters.** The iGPU and the screen share the same memory, so a higher resolution or refresh rate uses more memory bandwidth and can lower model speed. All tests here ran at QHD and 60 Hz.
+
+Calculated bandwidth for sending the picture to the screen (width × height × 4 bytes per pixel × refresh rate), with its share of the 153.6 GB/s theoretical peak (9600 MT/s on a 128-bit bus):
+
+| Resolution | 60 Hz | 120 Hz | 240 Hz |
+|---|---|---|---|
+| QHD (2560×1440) | 0.88 GB/s (0.6%) | 1.77 GB/s (1.2%) | 3.54 GB/s (2.3%) |
+| 4K (3840×2160) | 1.99 GB/s (1.3%) | 3.98 GB/s (2.6%) | 7.96 GB/s (5.2%) |
+
+These are estimates for one uncompressed 8-bit or 10-bit image. Window composition adds traffic when the screen content changes, and framebuffer compression or panel self-refresh can reduce it. HDR with 16-bit floating point uses twice as much. The effect on model speed was not measured.
 
 ## Quick start
 
